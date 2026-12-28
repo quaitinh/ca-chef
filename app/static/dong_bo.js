@@ -5,7 +5,7 @@
 // mục nào sửa sau cùng (theo giờ máy sửa) thì thắng; xóa mục ghi null. Lịch sử gợi ý cũ (lich_su) thì gộp; món đã ăn (da_an) đè như thường.
 const DB_KEY = "cachef.dong_bo"; // { url, nha, since, t: { "tên/mục": giờ sửa }, cho: { "tên/mục": 1 chờ gửi } }
 const DB_TEN = { "cachef.tulanh": "tulanh", "cachef.danh_gia": "danh_gia", "cachef.chon": "chon", "cachef.bua": "bua",
-  "cachef.history": "lich_su", "cachef.da_an": "da_an", "cachef.di_cho": "di_cho", "cachef.duyet": "duyet", "cachef.nl_mua": "nl_mua" };
+  "cachef.history": "lich_su", "cachef.da_an": "da_an", "cachef.di_cho": "di_cho", "cachef.duyet": "duyet", "cachef.nl_mua": "nl_mua", "cachef.cai_dat": "cai_dat" };
 // Mốc làm lại từ đầu (chủ nhà xóa lịch sử gợi ý, món đã chọn, bữa đã lên – 16/10/2026): mục cũ hơn mốc trên Sheet bỏ qua,
 // máy nào mở bản mới cũng xóa dữ liệu cũ trên máy một lần (app.js lamLai). Tủ lạnh, đánh giá, đi chợ giữ nguyên.
 const DB_MOC = Date.parse("2026-10-16T03:50:00Z"), DB_LAM_LAI = new Set(["lich_su", "da_an", "chon", "bua"]);
