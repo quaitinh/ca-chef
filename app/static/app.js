@@ -172,7 +172,7 @@ async function load() {
   S.weather = weather;
   khoiTaoBua();
   DB.onDoi = () => { // máy khác vừa sửa: đọc lại dữ liệu, vẽ lại trang (trừ khi đang nấu từng bước)
-    S.tuLanh = null; S.dg = null; S.dc = null; S.chon = {};
+    S.tuLanh = null; S.dg = null; S.dc = null; S.cd = null; S.chon = {};
     khoiTaoBua();
     veLai(); // không vẽ lại khi đang gõ (mất chữ đang tìm)
   };
@@ -198,7 +198,7 @@ async function load() {
   document.getElementById("foot").innerHTML =
     `Dữ liệu: ${data.source === "sheet" ? "Google Sheet" : "file CSV"} (${esc(data.fetched_at)})` +
     `${data.error ? " – Sheet lỗi, đang dùng CSV" : ""} · Thời tiết: Open-Meteo · ` +
-    `<a href="#" id="refresh">Tải lại dữ liệu</a> · <a href="#/dong-bo">☁ Đồng bộ${dbBat() ? " (đang bật)" : ""}</a>`;
+    `<a href="#" id="refresh">Tải lại dữ liệu</a> · <a href="#/dong-bo">☁ Đồng bộ${dbBat() ? " (đang bật)" : ""}</a> · <a href="#/ba-bau">🤰 Bà bầu</a>`;
   document.getElementById("refresh").onclick = (e) => {
     e.preventDefault();
     try { sessionStorage.setItem("cachef.tai_lai", "1"); } catch { /* chặn lưu */ }
@@ -327,6 +327,70 @@ function weatherRulesHit(i = 0) {
   });
 }
 
+// ---------- Bà bầu ----------
+// Cài đặt gia đình (đồng bộ giữa các máy): { bau: "YYYY-MM-DD" – ngày bắt đầu tuần 0 của thai kỳ }.
+// Quy tắc theo nguồn: Vinmec (3 tháng đầu, trà), NHS (thực phẩm nên tránh), FDA (cá theo mức thủy ngân).
+const CD_KEY = "cachef.cai_dat";
+const NGUON_BAU = {
+  vinmec: ["Vinmec – thực phẩm cân nhắc 3 tháng đầu", "https://www.vinmec.com/vi/tin-tuc/thong-tin-suc-khoe/san-phu-khoa-va-ho-tro-sinh-san/thuc-pham-nen-can-nhac-khi-trong-giai-doan-mang-thai-3-thang-dau/"],
+  vinmec2: ["Vinmec – mang thai 3 tháng đầu nên và không nên ăn gì", "https://www.vinmec.com/vie/bai-viet/mang-thai-3-thang-dau-nen-va-khong-nen-gi-vi"],
+  tra: ["Vinmec – uống trà khi mang thai", "https://www.vinmec.com/vi/tin-tuc/thong-tin-suc-khoe/dinh-duong/uong-tra-co-toan-khi-mang-thai-khong/"],
+  nhs: ["NHS – foods to avoid in pregnancy", "https://www.nhs.uk/pregnancy/keeping-well/foods-to-avoid/"],
+  fda: ["FDA – advice about eating fish", "https://www.fda.gov/food/consumers/advice-about-eating-fish"],
+};
+function caiDat() {
+  if (!S.cd) { try { S.cd = JSON.parse(localStorage.getItem(CD_KEY) || "{}") || {}; } catch { S.cd = {}; } }
+  return S.cd;
+}
+function luuCaiDat() {
+  try { ghiLS(CD_KEY, caiDat()); } catch { /* chặn lưu: chỉ giữ trong phiên */ }
+  S.ranked = rankDishes(0); S.rankedTomorrow = rankDishes(1);
+}
+// Tuần thai của ngày `day` (null khi không bật hoặc đã quá 42 tuần); dau: 3 tháng đầu (dưới 13 tuần).
+function bau(day = 0) {
+  const t = caiDat().bau;
+  if (!t) return null;
+  const tuan = Math.floor((Date.parse(dayStr(day)) - Date.parse(t)) / 864e5 / 7);
+  return tuan >= 0 && tuan <= 42 ? { tuan, dau: tuan < 13 } : null;
+}
+// Lưu ý cho bà bầu của một món: muc "tranh" (không gợi ý, chọn tay thì cảnh báo) hoặc "han_che".
+function luuYBau(d, day = 0) {
+  const b = bau(day);
+  if (!b || !d) return [];
+  const out = [], rows = S.ingByDish[d.ma_mon] || [], ten = String(d.ten_mon).toLowerCase();
+  const coRow = (re) => rows.some((r) => re.test(String(r.ten_hien_thi || "").toLowerCase()));
+  const nlc = String(d.nguyen_lieu_chinh || "").split("|");
+  const co = (c) => nlc.includes(c) || rows.some((r) => String(r.ma_nguyen_lieu || "").split("|").includes(c));
+  const chinh = (c) => nlc.includes(c) || rows.some((r) => r.vai_tro === "chinh" && String(r.ma_nguyen_lieu || "").split("|").includes(c));
+  const them = (muc, ly, nguon) => out.push({ muc, ly, nguon });
+  // Rượu, bia: món mang tên rượu/bia/vang thì tránh; nấu bằng vang đỏ, bia thì hạn chế (thay bằng nước);
+  // chút rượu trắng khử mùi tanh chỉ ghi chú (có thể bỏ).
+  if (/rượu|(^|\s)bia(\s|$)|(sốt|xốt) vang/.test(ten)) them("tranh", "có rượu, bia (đồ uống có cồn)", ["nhs", "vinmec"]);
+  else if (coRow(/vang|(^|\s)bia(\s|$)|brandy/)) them("han_che", "nấu với vang hoặc bia – thay bằng nước", ["nhs", "vinmec"]);
+  else if (coRow(/rượu/)) them("ghi_chu", "có chút rượu khử mùi – có thể bỏ", ["nhs"]);
+  const SONG = /(^|\s)tái(\s|$)|gỏi cá|sushi|sashimi|lòng đào|hàu sống|tiết canh/;
+  if (SONG.test(ten) || coRow(SONG)) them("tranh", "thịt, cá, trứng sống hoặc tái", ["nhs", "vinmec"]);
+  const GAN = /(^|\s)gan(\s|,|$)|pate|pa tê/;
+  if (GAN.test(ten) || coRow(GAN)) them("tranh", "gan, pate (vitamin A quá nhiều)", ["nhs"]);
+  else if (co("long_ga")) them("han_che", "lòng gà – bỏ phần gan (vitamin A quá nhiều)", ["nhs"]);
+  if (/thuốc bắc|(^|\s)sâm(\s|$)|đương quy|cam thảo/.test(ten) || coRow(/thuốc bắc|đương quy|cam thảo/))
+    them("tranh", "thuốc bắc, thảo dược (thường có cam thảo) – hỏi bác sĩ trước", ["nhs", "tra"]);
+  if (co("ca_ngu_dd")) them("tranh", "cá ngừ đại dương nhiều thủy ngân", ["fda", "vinmec"]);
+  else if (["ca_thu", "ca_ngu_o", "ca_ngu_soc_dua"].some(co)) them("han_che", "cá thu, cá ngừ: tối đa 1 bữa/tuần (thủy ngân)", ["fda", "vinmec"]);
+  if (b.dau) {
+    if (/đu đủ xanh|gỏi đu đủ/.test(ten) || chinh("du_du")) them("tranh", "đu đủ xanh (3 tháng đầu)", ["vinmec"]);
+    else if (coRow(/đu đủ xanh/)) them("han_che", "có đu đủ xanh – 3 tháng đầu nên bỏ", ["vinmec"]);
+    if (chinh("thom")) them("tranh", "dứa (3 tháng đầu)", ["vinmec"]);
+    else if (co("thom") || coRow(/(^|\s)dứa/)) them("han_che", "có dứa – 3 tháng đầu nên bỏ dứa khi nấu", ["vinmec"]);
+    if (/chùm ngây/.test(ten) || coRow(/chùm ngây/)) them("tranh", "rau chùm ngây (3 tháng đầu)", ["vinmec"]);
+    if (co("dua_cai_chua") || co("mang_chua") || /muối chua|muối xổi|kim chi/.test(ten)) them("han_che", "đồ muối chua (nitrit) – hạn chế", ["vinmec"]);
+  }
+  return out;
+}
+// Món tốt cho bà bầu (Vinmec): rau xanh thẫm, măng tây (axit folic), thịt bò (sắt), cá hồi (omega-3, vitamin D).
+const totChoBau = (d) => ["man", "rau", "canh"].includes(vaiOf(d)) &&
+  (coRauXanh(d) || chinhCua(d).some((c) => ["mang_tay", "thit_bo", "ca_hoi"].includes(c)));
+
 function scoreDish(dish, weatherHits, day = 0) {
   let score = 0;
   const reasons = [];
@@ -377,6 +441,15 @@ function scoreDish(dish, weatherHits, day = 0) {
     if (CACH_TEN[c] && n / tk.tong > 0.3) them(`Tuần này nhiều món ${CACH_TEN[c]}`, -1);
   }
   if (NGOAI_VI.test(dish.ten_mon)) them("Khác khẩu vị Bắc", -2);
+  if (bau(day)) {
+    for (const x of luuYBau(dish, day)) {
+      if (x.muc === "tranh") them(`🤰 Bầu nên tránh: ${x.ly}`, -20);
+      else if (x.muc === "ghi_chu") continue;
+      else if (/cá thu/.test(x.ly)) them(`🤰 ${x.ly}`, chinhCua(dish).some((c) => tk.nl[c]) ? -6 : -1);
+      else them(`🤰 ${x.ly}`, -2);
+    }
+    if (totChoBau(dish)) them("🤰 Tốt cho bà bầu", 1);
+  }
   // Món thuốc bắc (bồi bổ): cách nhau ít nhất 14 ngày – khoảng 2 lần/tháng.
   if (/thuốc bắc/i.test(dish.ten_mon) && since <= THUOC_BAC_CACH_NGAY) them(`Món thuốc bắc: ${THUOC_BAC_CACH_NGAY} ngày mới ăn lại`, -20);
   // Lẩu, nướng là bữa quây quần: ưu tiên tối thứ 6, thứ 7, chủ nhật.
@@ -1025,6 +1098,9 @@ function metaMon(d, du) {
   if (d.season === 2) p.push(`<span class="peak">Đang rộ</span>`);
   else if (d.nhiet === "nong") p.push(`<span class="hot">Nóng</span>`);
   else if (d.nhiet === "mat") p.push(`<span class="cool">Mát</span>`);
+  const ly = luuYBau(d, S.ngayXem || 0);
+  if (ly.some((x) => x.muc === "tranh")) p.push(`<span class="hot">🤰 bầu nên tránh</span>`);
+  else if (ly.some((x) => x.muc === "han_che")) p.push(`<span class="hot">🤰 hạn chế</span>`);
   if (chinhCua(d).some(trongTu)) p.push(`<span class="tl-co">🧊 có trong tủ</span>`);
   if (d.thoi_gian_phut) p.push(`${d.thoi_gian_phut}′`);
   if (du) p.push("nấu thêm phần cho tối");
@@ -1119,6 +1195,8 @@ function traLich(n) {
   return [2, 5].includes(thu) ? "tra_tao_do_ky_tu" : dot && [1, 4].includes(thu) ? dot[0] : null;
 }
 function traNgay(day = 0) {
+  // Có bầu: tạm dừng chè xanh (caffeine) và trà thảo mộc (Vinmec, NHS) – chỉ trà gạo lứt đậu đen (ngũ cốc rang).
+  if (bau(day) && S.data.mon_an.some((d) => d.ma_mon === "tra_gao_lut_dau_den")) return "tra_gao_lut_dau_den";
   const n = Math.floor(Date.parse(dayStr(day) + "T00:00:00Z") / 864e5);
   const w = S.weather?.daily, tmax = w?.temperature_2m_max?.[day], mua = w?.precipitation_probability_max?.[day];
   const co = (ma) => S.data.mon_an.some((d) => d.ma_mon === ma);
@@ -1139,7 +1217,7 @@ function traBox(day = 0) {
   const mai = day ? null : traNgay(1);
   return `<a class="tra-card" href="#/mon/${ma}"><span class="tra-ic">🍵</span>
     <span class="tra-tx"><b><small>Trà ${day ? "mai" : "hôm nay"}:</small> ${esc(ten(ma))}</b>
-      <span class="tra-ghi">${esc(TRA_GHI[ma] || "")}${mai && mai !== ma ? ` · Mai: ${esc(ten(mai))}` : ""}</span></span>
+      <span class="tra-ghi">${bau(day) ? "Đang có bầu: tạm dừng chè xanh và trà thảo mộc – " : ""}${esc(TRA_GHI[ma] || "")}${mai && mai !== ma ? ` · Mai: ${esc(ten(mai))}` : ""}</span></span>
     <span class="chev">›</span></a>`;
 }
 
@@ -1158,6 +1236,9 @@ function traiCay(day = 0) {
     const v = TC_VUNG.find(([re]) => re.test(x.vung || ""));
     if (v) { d += v[1]; ly.push(v[2]); }
     if (trongTu(x.ma)) { d += 4; ly.unshift("có trong tủ"); }
+    const b = bau(day);
+    if (b?.dau && x.ma === "thom") d -= 20; // 3 tháng đầu không ăn dứa (Vinmec)
+    if (b && /bưởi|(^|\s)cam(\s|$)|quýt|chuối|nho/i.test(x.ten)) { d += 1; ly.push("tốt cho bà bầu"); }
     if (nong && (TC_MAT.test(tenNgan(x.ten)) || TC_NUOC.test(x.ten))) { d += 2; ly.push("mát, nhiều nước – hợp trời nóng"); }
     if (TC_NONG.test(x.ten)) { d -= nong ? 3 : 1; ly.push("tính nóng – ăn vừa phải"); }
     if (mat && TC_NUOC.test(x.ten)) d -= 1;
@@ -1253,6 +1334,7 @@ function pageHome(day = 0) {
   $app.innerHTML = `
     <div class="seg"><a href="#/" class="${day ? "" : "on"}">Hôm nay</a><a href="#/ngay-mai" class="${day ? "on" : ""}">Ngày mai</a></div>
     ${weatherTip(day)}
+    ${bauCard(day)}
     ${day ? "" : nhacCaiApp()}
     ${mealBlock(meals, "trua", chon)}
     ${mealBlock(meals, "toi", chon)}
@@ -1540,6 +1622,55 @@ function trongBua(ma) {
 const steps = (d) => String(d.cach_lam || "").split("\n").map((s) => s.replace(/^\d+\.\s*/, "").trim()).filter(Boolean);
 const MUA_CHU = { 2: ["Rộ", "peak"], 1: ["Có hàng", ""], 0: ["Trái mùa", "muted"] };
 
+// Trang món: lưu ý cho bà bầu (kèm nguồn).
+function bauMon(d) {
+  const b = bau(S.ngayXem || 0);
+  if (!b) return "";
+  const ly = luuYBau(d, S.ngayXem || 0);
+  const nguon = [...new Set(ly.flatMap((x) => x.nguon))].map((k) => `<a href="${NGUON_BAU[k][1]}" target="_blank" rel="noopener">${esc(NGUON_BAU[k][0])}</a>`).join(" · ");
+  if (!ly.length) return totChoBau(d) ? `<p class="note bau-ok">🤰 Tốt cho bà bầu (rau xanh thẫm, thịt bò, cá hồi, măng tây – <a href="${NGUON_BAU.vinmec2[1]}" target="_blank" rel="noopener">Vinmec</a>).</p>` : "";
+  const tranh = ly.some((x) => x.muc === "tranh");
+  return `<div class="nhac bau-nhac ${tranh ? "tranh" : ""}"><span class="ic">🤰</span><span class="tx"><b>${tranh ? "Bà bầu nên tránh món này" : ly.some((x) => x.muc === "han_che") ? "Bà bầu lưu ý" : "Bà bầu: ghi chú"}</b>
+    <span class="meta2">${ly.map((x) => esc(x.ly)).join("; ")}. Nguồn: ${nguon}</span></span></div>`;
+}
+// Thẻ trên trang chính khi đang có bầu.
+function bauCard(day) {
+  const b = bau(day);
+  if (!b) return "";
+  return `<a class="nhac bau-nhac" href="#/ba-bau"><span class="ic">🤰</span><span class="tx"><b>Đang mang thai tuần ${b.tuan}${b.dau ? " · 3 tháng đầu" : ""}</b>
+    <span class="meta2">Không gợi ý món có rượu, đồ sống/tái, gan, thuốc bắc${b.dau ? ", đu đủ xanh, dứa" : ""}; trà chỉ gợi ý gạo lứt đậu đen.</span></span><span class="chev">›</span></a>`;
+}
+// Cài đặt bà bầu: nhập tuần thai hiện tại, app tự tính tiếp theo ngày.
+function pageBau() {
+  const b = bau(0);
+  const li = (k) => `<li><a href="${NGUON_BAU[k][1]}" target="_blank" rel="noopener">${esc(NGUON_BAU[k][0])}</a></li>`;
+  $app.innerHTML = `<h1 class="ptitle">Bà bầu<small>Gợi ý món, trà, trái cây theo tuần thai – cả nhà dùng chung (đồng bộ)</small></h1>
+    <div class="db-card">
+      <p>${b ? `Đang bật: <b>tuần ${b.tuan}</b>${b.dau ? " (3 tháng đầu)" : ""}.` : "Chưa bật."}</p>
+      <label>Tuần thai hiện tại <input id="bauTuan" type="number" min="0" max="42" inputmode="numeric" value="${b ? b.tuan : ""}" style="width:80px"></label>
+      <p class="note">Tháng thứ 2 ≈ tuần 5–8. App tự cộng tuần theo ngày.</p>
+      <button class="cta2" id="bauLuu">Lưu</button> ${b ? '<button class="link" id="bauTat">Tắt</button>' : ""}
+    </div>
+    <h4>Khi bật, app sẽ</h4>
+    <ul class="bau-ds">
+      <li><b>Không gợi ý</b> (chọn tay vẫn được, có cảnh báo): món có rượu/bia; thịt, cá, trứng sống hoặc tái; gan, pate; thuốc bắc, sâm; cá ngừ đại dương.</li>
+      <li><b>3 tháng đầu</b> thêm: đu đủ xanh, dứa (món chính là dứa), rau chùm ngây; bớt đồ muối chua và món có dứa.</li>
+      <li><b>Cá thu, cá ngừ</b>: tối đa khoảng 1 bữa/tuần (thủy ngân).</li>
+      <li><b>Ưu tiên nhẹ</b> rau xanh thẫm, măng tây, thịt bò, cá hồi; trái cây cam, quýt, bưởi, chuối, nho.</li>
+      <li><b>Trà</b>: chỉ gợi ý trà gạo lứt đậu đen; tạm dừng chè xanh (caffeine) và trà thảo mộc (atiso, râu ngô, vối, hoa cúc, kỷ tử, gừng sả).</li>
+    </ul>
+    <p class="note">Đây là gợi ý ăn uống theo các nguồn dưới đây, không thay lời khuyên của bác sĩ sản khoa – có tiền sử sảy thai, ốm nghén nặng hay bệnh nền thì hỏi bác sĩ.</p>
+    <h4>Nguồn</h4><ul>${["vinmec", "vinmec2", "tra", "nhs", "fda"].map(li).join("")}</ul>`;
+  document.getElementById("bauLuu").onclick = () => {
+    const n = Number(document.getElementById("bauTuan").value);
+    if (!(n >= 0 && n <= 42) || document.getElementById("bauTuan").value === "") { alert("Nhập tuần thai từ 0 đến 42"); return; }
+    caiDat().bau = new Date(Date.parse(dayStr(0)) - n * 7 * 864e5).toISOString().slice(0, 10);
+    luuCaiDat(); pageBau();
+  };
+  const tat = document.getElementById("bauTat");
+  if (tat) tat.onclick = () => { if (!confirm("Tắt chế độ bà bầu?")) return; delete caiDat().bau; luuCaiDat(); pageBau(); };
+}
+
 function pageRecipe(ma, moiXong = false) {
   const d = S.ranked.find((x) => x.ma_mon === ma);
   if (!d) { $app.innerHTML = `<p>Không tìm thấy món.</p><a href="#/">‹ Về trang chính</a>`; return; }
@@ -1579,6 +1710,7 @@ function pageRecipe(ma, moiXong = false) {
     ${S.anh[ma] ? `<figure class="anh"><img src="${anhUrl(ma, 800, 520)}" alt="${esc(d.ten_mon)}" onerror="this.parentNode.remove()">
       <figcaption>Ảnh: <a href="${esc(S.anh[ma].nguon_anh)}" target="_blank" rel="noopener">${esc(S.anh[ma].tac_gia && S.anh[ma].tac_gia !== tenNguon(S.anh[ma].nguon_anh) ? S.anh[ma].tac_gia + " · " : "")}${tenNguon(S.anh[ma].nguon_anh)}</a></figcaption></figure>` : ""}
     <div class="hero"><h1>${esc(d.ten_mon)}</h1>${d.mo_ta_ngan ? `<p>${esc(d.mo_ta_ngan)}</p>` : ""}</div>
+    ${bauMon(d)}
     <div class="facts">
       <div><b>${d.thoi_gian_phut ? d.thoi_gian_phut + "′" : "–"}</b>thời gian</div>
       <div><b>${LABEL.do_kho[d.do_kho] || "–"}</b>độ khó</div>
@@ -2286,6 +2418,7 @@ function route() {
   else if (page === "tu-lanh") pageFridge();
   else if (page === "di-cho") pageDiCho();
   else if (page === "dong-bo") pageDongBo();
+  else if (page === "ba-bau") pageBau();
   else if (page === "duyet-mon") pageDuyet(new URLSearchParams(location.hash.split("?")[1] || "").get("q"));
   else if (page === "nau" && arg) pageCook(decodeURIComponent(arg), Number(arg2 || 1) - 1);
   else pageHome();
