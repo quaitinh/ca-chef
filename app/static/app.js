@@ -334,6 +334,9 @@ const CD_KEY = "cachef.cai_dat";
 const NGUON_BAU = {
   vinmec: ["Vinmec – thực phẩm cân nhắc 3 tháng đầu", "https://www.vinmec.com/vi/tin-tuc/thong-tin-suc-khoe/san-phu-khoa-va-ho-tro-sinh-san/thuc-pham-nen-can-nhac-khi-trong-giai-doan-mang-thai-3-thang-dau/"],
   vinmec2: ["Vinmec – mang thai 3 tháng đầu nên và không nên ăn gì", "https://www.vinmec.com/vie/bai-viet/mang-thai-3-thang-dau-nen-va-khong-nen-gi-vi"],
+  tamanh: ["BV Tâm Anh – bầu ăn khổ qua được không", "https://tamanhhospital.vn/bau-an-kho-qua-duoc-khong/"],
+  pharmacity: ["Pharmacity – bà bầu kiêng ăn gì", "https://www.pharmacity.vn/ba-bau-kieng-an-gi-2.htm"],
+  longchau: ["Long Châu – thực phẩm mẹ nên kiêng 3 tháng đầu", "https://nhathuoclongchau.com.vn/bai-viet/nhung-loai-thuc-pham-me-nen-kieng-trong-3-thang-dau-de-tranh-di-tat-thai-nhi-46194.html"],
   tra: ["Vinmec – uống trà khi mang thai", "https://www.vinmec.com/vi/tin-tuc/thong-tin-suc-khoe/dinh-duong/uong-tra-co-toan-khi-mang-thai-khong/"],
   nhs: ["NHS – foods to avoid in pregnancy", "https://www.nhs.uk/pregnancy/keeping-well/foods-to-avoid/"],
   fda: ["FDA – advice about eating fish", "https://www.fda.gov/food/consumers/advice-about-eating-fish"],
@@ -362,7 +365,7 @@ function luuYBau(d, day = 0) {
   const nlc = String(d.nguyen_lieu_chinh || "").split("|");
   const co = (c) => nlc.includes(c) || rows.some((r) => String(r.ma_nguyen_lieu || "").split("|").includes(c));
   const chinh = (c) => nlc.includes(c) || rows.some((r) => r.vai_tro === "chinh" && String(r.ma_nguyen_lieu || "").split("|").includes(c));
-  const them = (muc, ly, nguon) => out.push({ muc, ly, nguon });
+  const them = (muc, ly, nguon, diem) => out.push({ muc, ly, nguon, diem });
   // Rượu, bia: món mang tên rượu/bia/vang thì tránh; nấu bằng vang đỏ, bia thì hạn chế (thay bằng nước);
   // chút rượu trắng khử mùi tanh chỉ ghi chú (có thể bỏ).
   if (/rượu|(^|\s)bia(\s|$)|(sốt|xốt) vang/.test(ten)) them("tranh", "có rượu, bia (đồ uống có cồn)", ["nhs", "vinmec"]);
@@ -383,6 +386,12 @@ function luuYBau(d, day = 0) {
     if (chinh("thom")) them("tranh", "dứa (3 tháng đầu)", ["vinmec"]);
     else if (co("thom") || coRow(/(^|\s)dứa/)) them("han_che", "có dứa – 3 tháng đầu nên bỏ dứa khi nấu", ["vinmec"]);
     if (/chùm ngây/.test(ten) || coRow(/chùm ngây/)) them("tranh", "rau chùm ngây (3 tháng đầu)", ["vinmec"]);
+    // Chủ nhà chọn hạn chế (nguồn chưa thống nhất): cua, khổ qua, rau ngót, rau răm – nguyên liệu chính trừ mạnh, phụ thì nên bỏ.
+    for (const [ma, re, tenNl, nguon] of [[["cua_dong", "cua_bien", "ghe"], /(^|\s)(cua|ghẹ)(\s|$)/, "cua, ghẹ", "vinmec"],
+      [["kho_qua"], /khổ qua|mướp đắng/, "khổ qua", "tamanh"], [["rau_ngot"], /rau ngót/, "rau ngót", "pharmacity"], [[], /rau răm/, "rau răm", "longchau"]]) {
+      if (ma.some(chinh) || re.test(ten.replace(/nấm càng cua/g, ""))) them("han_che", `${tenNl}: hạn chế trong 3 tháng đầu`, [nguon], -5);
+      else if (ma.some(co) || rows.some((r) => re.test(String(r.ten_hien_thi || "").toLowerCase().replace(/nấm càng cua/g, "")))) them("han_che", `có ${tenNl} – 3 tháng đầu nên bỏ`, [nguon], -1);
+    }
     if (co("dua_cai_chua") || co("mang_chua") || /muối chua|muối xổi|kim chi/.test(ten)) them("han_che", "đồ muối chua (nitrit) – hạn chế", ["vinmec"]);
   }
   return out;
@@ -446,7 +455,7 @@ function scoreDish(dish, weatherHits, day = 0) {
       if (x.muc === "tranh") them(`🤰 Bầu nên tránh: ${x.ly}`, -20);
       else if (x.muc === "ghi_chu") continue;
       else if (/cá thu/.test(x.ly)) them(`🤰 ${x.ly}`, chinhCua(dish).some((c) => tk.nl[c]) ? -6 : -1);
-      else them(`🤰 ${x.ly}`, -2);
+      else them(`🤰 ${x.ly}`, x.diem ?? -2);
     }
     if (totChoBau(dish)) them("🤰 Tốt cho bà bầu", 1);
   }
@@ -1654,13 +1663,14 @@ function pageBau() {
     <h4>Khi bật, app sẽ</h4>
     <ul class="bau-ds">
       <li><b>Không gợi ý</b> (chọn tay vẫn được, có cảnh báo): món có rượu/bia; thịt, cá, trứng sống hoặc tái; gan, pate; thuốc bắc, sâm; cá ngừ đại dương.</li>
-      <li><b>3 tháng đầu</b> thêm: đu đủ xanh, dứa (món chính là dứa), rau chùm ngây; bớt đồ muối chua và món có dứa.</li>
+      <li><b>3 tháng đầu</b> thêm: đu đủ xanh, dứa (món chính là dứa), rau chùm ngây; bớt đồ muối chua và món có dứa;
+        hạn chế cua, ghẹ, khổ qua, rau ngót, rau răm (món chính gần như không gợi ý, có ít thì ghi "nên bỏ").</li>
       <li><b>Cá thu, cá ngừ</b>: tối đa khoảng 1 bữa/tuần (thủy ngân).</li>
       <li><b>Ưu tiên nhẹ</b> rau xanh thẫm, măng tây, thịt bò, cá hồi; trái cây cam, quýt, bưởi, chuối, nho.</li>
       <li><b>Trà</b>: chỉ gợi ý trà gạo lứt đậu đen; tạm dừng chè xanh (caffeine) và trà thảo mộc (atiso, râu ngô, vối, hoa cúc, kỷ tử, gừng sả).</li>
     </ul>
     <p class="note">Đây là gợi ý ăn uống theo các nguồn dưới đây, không thay lời khuyên của bác sĩ sản khoa – có tiền sử sảy thai, ốm nghén nặng hay bệnh nền thì hỏi bác sĩ.</p>
-    <h4>Nguồn</h4><ul>${["vinmec", "vinmec2", "tra", "nhs", "fda"].map(li).join("")}</ul>`;
+    <h4>Nguồn</h4><ul>${["vinmec", "vinmec2", "tra", "nhs", "fda", "tamanh", "pharmacity", "longchau"].map(li).join("")}</ul>`;
   document.getElementById("bauLuu").onclick = () => {
     const n = Number(document.getElementById("bauTuan").value);
     if (!(n >= 0 && n <= 42) || document.getElementById("bauTuan").value === "") { alert("Nhập tuần thai từ 0 đến 42"); return; }
